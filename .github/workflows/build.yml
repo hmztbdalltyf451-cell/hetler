@@ -1,0 +1,113 @@
+name: Build Hetler Craft Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Hetler_Craft_GitHub_Upload.zip'
+      - 'project.zip'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify and extract project archive
+        run: |
+          if [ -s Hetler_Craft_GitHub_Upload.zip ]; then
+            mkdir -p package
+            unzip -q Hetler_Craft_GitHub_Upload.zip -d package
+            test -s package/project.zip
+            cp package/project.zip project.zip
+          fi
+          test -s project.zip
+          mkdir -p app
+          unzip -q project.zip -d app
+          test -f app/pubspec.yaml
+          test -f app/godot/project.godot
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.1.0'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android host project
+        working-directory: app
+        run: flutter create --platforms=android --org com.hetlercraft .
+
+      - name: Install Godot Android host bridge
+        working-directory: app
+        run: python3 platform/android_overlay/patch_android.py
+
+      - name: Install Godot 4.8 editor and export templates
+        working-directory: app
+        run: |
+          GODOT_VERSION='4.8-stable'
+          mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/4.8.stable"
+          curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o "$HOME/godot/godot.zip"
+          unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot/bin"
+          GODOT_BIN="$(find "$HOME/godot/bin" -type f -name 'Godot_v*_linux.x86_64' | head -n 1)"
+          chmod +x "$GODOT_BIN"
+          curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o "$HOME/godot/templates.tpz"
+          mkdir -p "$HOME/godot/templates-unpacked"
+          unzip -q "$HOME/godot/templates.tpz" -d "$HOME/godot/templates-unpacked"
+          cp -R "$HOME/godot/templates-unpacked/templates/." "$HOME/.local/share/godot/export_templates/4.8.stable/"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+
+      - name: Import and validate Godot project
+        working-directory: app
+        run: |
+          "$GODOT_BIN" --headless --editor --path godot --quit
+          mkdir -p android/app/libs
+
+      - name: Export Godot project as Android AAR
+        working-directory: app
+        run: |
+          "$GODOT_BIN" --headless --path godot --export-release 'Android Library' ../android/app/libs/godot_project.aar
+          test -s android/app/libs/godot_project.aar
+
+      - name: Resolve Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Generate launcher icon
+        working-directory: app
+        run: dart run flutter_launcher_icons
+
+      - name: Run Flutter tests
+        working-directory: app
+        run: flutter test
+
+      - name: Analyze Dart code
+        working-directory: app
+        run: flutter analyze
+
+      - name: Build Android APK
+        working-directory: app
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hetler-craft-android-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
