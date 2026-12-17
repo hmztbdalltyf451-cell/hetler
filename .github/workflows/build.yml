@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'Hetler_Craft_GitHub_Upload.zip'
+      - 'Hetler_Craft_GitHub_Upload_FIXED.zip'
       - 'project.zip'
       - '.github/workflows/build.yml'
 
@@ -20,12 +21,34 @@ jobs:
 
       - name: Verify and extract project archive
         run: |
-          if [ -s Hetler_Craft_GitHub_Upload.zip ]; then
+          ARCHIVE=''
+          for candidate in Hetler_Craft_GitHub_Upload.zip Hetler_Craft_GitHub_Upload_FIXED.zip; do
+            if [ -s "$candidate" ]; then
+              ARCHIVE="$candidate"
+              break
+            fi
+          done
+
+          if [ -n "$ARCHIVE" ]; then
+            echo "Using project archive: $ARCHIVE"
             mkdir -p package
-            unzip -q Hetler_Craft_GitHub_Upload.zip -d package
-            test -s package/project.zip
-            cp package/project.zip project.zip
+            unzip -oq "$ARCHIVE" -d package
+            if [ -s package/project.zip ]; then
+              cp package/project.zip project.zip
+            elif [ -s package/hetler-craft-project.zip ]; then
+              cp package/hetler-craft-project.zip project.zip
+            else
+              echo "ERROR: No nested project ZIP found inside $ARCHIVE"
+              echo "Archive contents:"
+              find package -maxdepth 3 -type f -print
+              exit 1
+            fi
+          elif [ ! -s project.zip ]; then
+            echo "ERROR: Could not find Hetler_Craft_GitHub_Upload.zip, Hetler_Craft_GitHub_Upload_FIXED.zip, or project.zip"
+            ls -la
+            exit 1
           fi
+
           test -s project.zip
           mkdir -p app
           unzip -q project.zip -d app
