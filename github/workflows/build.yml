@@ -32,6 +32,23 @@ jobs:
           test -f app/pubspec.yaml
           test -f app/godot/project.godot
 
+      - name: Verify Android texture compression setting
+        working-directory: app
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path('godot/project.godot')
+          s = p.read_text()
+          setting = 'textures/vram_compression/import_etc2_astc=true'
+          if setting not in s:
+              marker = '[rendering]\n'
+              if marker not in s:
+                  raise SystemExit('Missing [rendering] section in godot/project.godot')
+              s = s.replace(marker, marker + setting + '\n', 1)
+              p.write_text(s)
+          print('ETC2/ASTC Android texture import enabled.')
+          PYCODE
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -40,6 +57,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK packages
         run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.1.0'
@@ -66,6 +85,7 @@ jobs:
           curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o "$HOME/godot/godot.zip"
           unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot/bin"
           GODOT_BIN="$(find "$HOME/godot/bin" -type f -name 'Godot_v*_linux.x86_64' | head -n 1)"
+          test -n "$GODOT_BIN"
           chmod +x "$GODOT_BIN"
           curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o "$HOME/godot/templates.tpz"
           mkdir -p "$HOME/godot/templates-unpacked"
