@@ -201,7 +201,7 @@ jobs:
         working-directory: app
         run: |
           set -o pipefail
-          flutter build apk --release --stacktrace 2>&1 | tee ../logs/flutter_apk.log
+          flutter build apk --release 2>&1 | tee ../logs/flutter_apk.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
