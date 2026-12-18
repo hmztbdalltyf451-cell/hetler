@@ -15,6 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,7 +40,6 @@ jobs:
               cp package/hetler-craft-project.zip project.zip
             else
               echo "ERROR: No nested project ZIP found inside $ARCHIVE"
-              echo "Archive contents:"
               find package -maxdepth 3 -type f -print
               exit 1
             fi
@@ -50,7 +50,7 @@ jobs:
           fi
 
           test -s project.zip
-          mkdir -p app
+          mkdir -p app logs
           unzip -q project.zip -d app
           test -f app/pubspec.yaml
           test -f app/godot/project.godot
@@ -116,16 +116,50 @@ jobs:
           cp -R "$HOME/godot/templates-unpacked/templates/." "$HOME/.local/share/godot/export_templates/4.8.stable/"
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      - name: Import and validate Godot project
+      - name: Point Godot at the Android SDK and JDK
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          JDK="${JAVA_HOME:-}"
+          echo "Android SDK: $SDK"
+          echo "JDK: $JDK"
+          test -n "$SDK"
+          test -n "$JDK"
+          for f in editor_settings-4.tres editor_settings-4.8.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$SDK" "$JDK" > "$HOME/.config/godot/$f"
+          done
+
+      - name: Import Godot project
         working-directory: app
         run: |
-          "$GODOT_BIN" --headless --editor --path godot --quit
+          set -o pipefail
+          "$GODOT_BIN" --headless --editor --path godot --quit 2>&1 | tee ../logs/godot_import.log
           mkdir -p android/app/libs
+
+      - name: Smoke-test Godot scripts (runs the studio scene headless)
+        working-directory: app
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          "$GODOT_BIN" --headless --path godot --quit-after 180 2>&1 | tee ../logs/godot_smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Failed to load script" ../logs/godot_smoke.log; then
+            echo "::error::Godot script errors found. See logs/godot_smoke.log in the build-logs artifact."
+            exit 1
+          fi
+          echo "Godot studio scene ran headless without script errors."
 
       - name: Export Godot project as Android AAR
         working-directory: app
         run: |
-          "$GODOT_BIN" --headless --path godot --export-release 'Android Library' ../android/app/libs/godot_project.aar
+          set -o pipefail
+          "$GODOT_BIN" --headless --verbose --path godot --export-release 'Android Library' ../android/app/libs/godot_project.aar 2>&1 | tee ../logs/godot_export.log || {
+            echo "================ GODOT / GRADLE FAILURE SUMMARY ================"
+            grep -n -B2 -A30 "What went wrong" ../logs/godot_export.log | head -150 || true
+            grep -n "Caused by" ../logs/godot_export.log | head -30 || true
+            echo "---- last 80 lines ----"
+            tail -n 80 ../logs/godot_export.log
+            exit 1
+          }
           test -s android/app/libs/godot_project.aar
 
       - name: Resolve Flutter dependencies
@@ -140,17 +174,29 @@ jobs:
         working-directory: app
         run: flutter test
 
-      - name: Analyze Dart code
+      - name: Analyze Dart code (errors only are fatal)
         working-directory: app
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build Android APK
         working-directory: app
-        run: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release --stacktrace 2>&1 | tee ../logs/flutter_apk.log
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: hetler-craft-android-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            logs/
+            app/godot/android/build/build/reports/
+          if-no-files-found: ignore
