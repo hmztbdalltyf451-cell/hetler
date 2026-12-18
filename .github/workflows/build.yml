@@ -119,6 +119,29 @@ jobs:
         working-directory: app
         run: python3 platform/android_overlay/patch_android.py
 
+      - name: Force compileSdk 36 on every Flutter plugin
+        working-directory: app
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path('android/build.gradle.kts')
+          if not p.exists():
+              raise SystemExit('android/build.gradle.kts not found')
+          s = p.read_text()
+          if '"compileSdkVersion"(36)' not in s:
+              block = (
+                  'subprojects {\n'
+                  '    afterEvaluate {\n'
+                  '        extensions.findByName("android")?.withGroovyBuilder {\n'
+                  '            "compileSdkVersion"(36)\n'
+                  '        }\n'
+                  '    }\n'
+                  '}\n\n'
+              )
+              p.write_text(block + s)
+          print(p.read_text())
+          PYCODE
+
       - name: Add AndroidX dependencies required by the Godot AAR
         working-directory: app
         run: |
