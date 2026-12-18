@@ -119,6 +119,23 @@ jobs:
         working-directory: app
         run: python3 platform/android_overlay/patch_android.py
 
+      - name: Add AndroidX dependencies required by the Godot AAR
+        working-directory: app
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path('android/app/build.gradle.kts')
+          s = p.read_text()
+          extra = 'implementation("androidx.core:core-splashscreen:1.0.1")'
+          if extra not in s:
+              anchor = 'implementation("org.godotengine:godot:4.8.0.stable")'
+              if anchor not in s:
+                  raise SystemExit('Godot dependency line not found in build.gradle.kts')
+              s = s.replace(anchor, anchor + '\n    ' + extra, 1)
+              p.write_text(s)
+          print('AndroidX splashscreen dependency present.')
+          PYCODE
+
       - name: Install Godot 4.8 editor and export templates
         working-directory: app
         run: |
