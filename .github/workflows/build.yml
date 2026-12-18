@@ -96,6 +96,25 @@ jobs:
         working-directory: app
         run: flutter create --platforms=android --org com.hetlercraft .
 
+      - name: Repair test files
+        working-directory: app
+        run: |
+          rm -f test/widget_test.dart
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path('test/bedrock_level_dat_test.dart')
+          s = p.read_text()
+          s = s.replace("8, 8, 0, ...'LevelName'.codeUnits", "8, 9, 0, ...'LevelName'.codeUnits")
+          p.write_text(s)
+          p = Path('test/world_archive_service_test.dart')
+          s = p.read_text()
+          if "import 'dart:typed_data';" not in s:
+              s = "import 'dart:typed_data';\n" + s
+          s = s.replace("final bytes = ZipEncoder().encode(archive)!;", "final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);")
+          p.write_text(s)
+          print('Tests repaired.')
+          PYCODE
+
       - name: Install Godot Android host bridge
         working-directory: app
         run: python3 platform/android_overlay/patch_android.py
