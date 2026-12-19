@@ -1,11 +1,9 @@
-name: Build Hetler Craft Android
+name: Build Hetler Green Studio
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'Hetler_Craft_GitHub_Upload.zip'
-      - 'Hetler_Craft_GitHub_Upload_FIXED.zip'
       - 'project.zip'
       - '.github/workflows/build.yml'
 
@@ -15,62 +13,19 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and extract project archive
+      - name: Extract project
         run: |
-          ARCHIVE=''
-          for candidate in Hetler_Craft_GitHub_Upload.zip Hetler_Craft_GitHub_Upload_FIXED.zip; do
-            if [ -s "$candidate" ]; then
-              ARCHIVE="$candidate"
-              break
-            fi
-          done
-
-          if [ -n "$ARCHIVE" ]; then
-            echo "Using project archive: $ARCHIVE"
-            mkdir -p package
-            unzip -oq "$ARCHIVE" -d package
-            if [ -s package/project.zip ]; then
-              cp package/project.zip project.zip
-            elif [ -s package/hetler-craft-project.zip ]; then
-              cp package/hetler-craft-project.zip project.zip
-            else
-              echo "ERROR: No nested project ZIP found inside $ARCHIVE"
-              find package -maxdepth 3 -type f -print
-              exit 1
-            fi
-          elif [ ! -s project.zip ]; then
-            echo "ERROR: Could not find Hetler_Craft_GitHub_Upload.zip, Hetler_Craft_GitHub_Upload_FIXED.zip, or project.zip"
-            ls -la
-            exit 1
-          fi
-
           test -s project.zip
-          mkdir -p app logs
+          rm -rf app out logs
+          mkdir -p app out logs
           unzip -q project.zip -d app
-          test -f app/pubspec.yaml
-          test -f app/godot/project.godot
-
-      - name: Verify Android texture compression setting
-        working-directory: app
-        run: |
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path('godot/project.godot')
-          s = p.read_text()
-          setting = 'textures/vram_compression/import_etc2_astc=true'
-          if setting not in s:
-              marker = '[rendering]\n'
-              if marker not in s:
-                  raise SystemExit('Missing [rendering] section in godot/project.godot')
-              s = s.replace(marker, marker + setting + '\n', 1)
-              p.write_text(s)
-          print('ETC2/ASTC Android texture import enabled.')
-          PYCODE
+          test -f app/project.godot
+          ls -la app app/scripts
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -86,198 +41,82 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.1.0'
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Generate Android host project
-        working-directory: app
-        run: flutter create --platforms=android --org com.hetlercraft .
-
-      - name: Repair test files
-        working-directory: app
-        run: |
-          rm -f test/widget_test.dart
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path('test/bedrock_level_dat_test.dart')
-          s = p.read_text()
-          s = s.replace("8, 8, 0, ...'LevelName'.codeUnits", "8, 9, 0, ...'LevelName'.codeUnits")
-          p.write_text(s)
-          p = Path('test/world_archive_service_test.dart')
-          s = p.read_text()
-          if "import 'dart:typed_data';" not in s:
-              s = "import 'dart:typed_data';\n" + s
-          s = s.replace("final bytes = ZipEncoder().encode(archive)!;", "final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);")
-          p.write_text(s)
-          print('Tests repaired.')
-          PYCODE
-
-      - name: Install Godot Android host bridge
-        working-directory: app
-        run: python3 platform/android_overlay/patch_android.py
-
-      - name: Force compileSdk 36 on every Flutter plugin
-        working-directory: app
-        run: |
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path('android/build.gradle.kts')
-          if not p.exists():
-              raise SystemExit('android/build.gradle.kts not found')
-          s = p.read_text()
-          if '"compileSdkVersion"(36)' not in s:
-              block = (
-                  'subprojects {\n'
-                  '    afterEvaluate {\n'
-                  '        extensions.findByName("android")?.withGroovyBuilder {\n'
-                  '            "compileSdkVersion"(36)\n'
-                  '        }\n'
-                  '    }\n'
-                  '}\n\n'
-              )
-              p.write_text(block + s)
-          print(p.read_text())
-          PYCODE
-
-      - name: Add AndroidX dependencies required by the Godot AAR
-        working-directory: app
-        run: |
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path('android/app/build.gradle.kts')
-          s = p.read_text()
-          extra = 'implementation("androidx.core:core-splashscreen:1.0.1")'
-          if extra not in s:
-              anchor = 'implementation("org.godotengine:godot:4.8.0.stable")'
-              if anchor not in s:
-                  raise SystemExit('Godot dependency line not found in build.gradle.kts')
-              s = s.replace(anchor, anchor + '\n    ' + extra, 1)
-              p.write_text(s)
-          print('AndroidX splashscreen dependency present.')
-          PYCODE
-
       - name: Install Godot 4.8 editor and export templates
-        working-directory: app
         run: |
           GODOT_VERSION='4.8-stable'
           mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/4.8.stable"
-          curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o "$HOME/godot/godot.zip"
+          curl -L --fail --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o "$HOME/godot/godot.zip"
           unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot/bin"
           GODOT_BIN="$(find "$HOME/godot/bin" -type f -name 'Godot_v*_linux.x86_64' | head -n 1)"
           test -n "$GODOT_BIN"
           chmod +x "$GODOT_BIN"
-          curl -L --fail --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o "$HOME/godot/templates.tpz"
+          curl -L --fail --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o "$HOME/godot/templates.tpz"
           mkdir -p "$HOME/godot/templates-unpacked"
           unzip -q "$HOME/godot/templates.tpz" -d "$HOME/godot/templates-unpacked"
           cp -R "$HOME/godot/templates-unpacked/templates/." "$HOME/.local/share/godot/export_templates/4.8.stable/"
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      - name: Point Godot at the Android SDK and JDK
+      - name: Create debug keystore and configure Godot
         run: |
+          keytool -genkeypair -v -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           mkdir -p "$HOME/.config/godot"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           JDK="${JAVA_HOME:-}"
-          echo "Android SDK: $SDK"
-          echo "JDK: $JDK"
           test -n "$SDK"
           test -n "$JDK"
           for f in editor_settings-4.tres editor_settings-4.8.tres; do
-            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$SDK" "$JDK" > "$HOME/.config/godot/$f"
+            {
+              printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
+              printf 'export/android/android_sdk_path = "%s"\n' "$SDK"
+              printf 'export/android/java_sdk_path = "%s"\n' "$JDK"
+              printf 'export/android/debug_keystore = "%s"\n' "$HOME/debug.keystore"
+              printf 'export/android/debug_keystore_user = "androiddebugkey"\n'
+              printf 'export/android/debug_keystore_pass = "android"\n'
+            } > "$HOME/.config/godot/$f"
           done
 
-      - name: Import Godot project
-        working-directory: app
+      - name: Import project
         run: |
           set -o pipefail
-          "$GODOT_BIN" --headless --editor --path godot --quit 2>&1 | tee ../logs/godot_import.log
-          mkdir -p android/app/libs
+          "$GODOT_BIN" --headless --editor --path app --quit 2>&1 | tee logs/godot_import.log
 
-      - name: Smoke-test Godot scripts (runs the studio scene headless)
-        working-directory: app
-        continue-on-error: true
+      - name: Self-test (motions, parser, skin, playback)
         run: |
-          set -o pipefail
-          "$GODOT_BIN" --headless --path godot --quit-after 180 2>&1 | tee ../logs/godot_smoke.log
-          if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Failed to load script" ../logs/godot_smoke.log; then
-            echo "::error::Godot script errors found. See logs/godot_smoke.log in the build-logs artifact."
+          set +e
+          timeout 180 "$GODOT_BIN" --headless --path app -- --selftest > logs/selftest.log 2>&1
+          set -e
+          grep -E "SELFTEST|SCRIPT ERROR|Parse Error|ERROR" logs/selftest.log | head -60 || true
+          if ! grep -q "SELFTEST_OK" logs/selftest.log; then
+            echo "================ SELF-TEST FAILED ================"
+            tail -n 80 logs/selftest.log
             exit 1
           fi
-          echo "Godot studio scene ran headless without script errors."
 
-      - name: Export Godot project as Android AAR
-        working-directory: app
+      - name: Export Android APK
         run: |
-          mkdir -p "$HOME/.gradle"
-          cat >> "$HOME/.gradle/gradle.properties" <<'EOP'
-          systemProp.org.gradle.internal.http.connectionTimeout=120000
-          systemProp.org.gradle.internal.http.socketTimeout=120000
-          systemProp.org.gradle.internal.repository.max.retries=8
-          systemProp.org.gradle.internal.repository.initial.backoff=1000
-          org.gradle.daemon=false
-          EOP
-          ok=0
-          for attempt in 1 2 3 4; do
-            echo "=== Godot export attempt $attempt ==="
-            set +e
-            "$GODOT_BIN" --headless --verbose --path godot --export-release 'Android Library' ../android/app/libs/godot_project.aar 2>&1 | tee ../logs/godot_export.log
-            rc=${PIPESTATUS[0]}
-            set -e
-            if [ "$rc" -eq 0 ] && [ -s android/app/libs/godot_project.aar ]; then ok=1; break; fi
-            if grep -q "What went wrong" ../logs/godot_export.log && ! grep -q -E "could not resolve plugin artifact|Could not resolve|Could not GET|Connection|timed out|Read timed out|Received status code 5" ../logs/godot_export.log; then
-              echo "Real build error (not a network problem), stopping retries."
-              break
-            fi
-            echo "Looks like a network/download problem. Waiting 40s then retrying..."
-            sleep 40
-          done
-          if [ "$ok" -ne 1 ]; then
-            echo "================ GODOT / GRADLE FAILURE SUMMARY ================"
-            grep -n -B2 -A30 "What went wrong" ../logs/godot_export.log | head -150 || true
-            grep -n "Caused by" ../logs/godot_export.log | head -30 || true
-            echo "---- last 80 lines ----"
-            tail -n 80 ../logs/godot_export.log
+          set +e
+          "$GODOT_BIN" --headless --path app --export-debug "Android" "$GITHUB_WORKSPACE/out/HetlerGreen.apk" 2>&1 | tee logs/godot_export.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ] || [ ! -s out/HetlerGreen.apk ]; then
+            echo "================ EXPORT FAILED ================"
+            grep -n -E "ERROR|error" logs/godot_export.log | head -40 || true
+            tail -n 60 logs/godot_export.log
             exit 1
           fi
-          test -s android/app/libs/godot_project.aar
-
-      - name: Resolve Flutter dependencies
-        working-directory: app
-        run: flutter pub get
-
-      - name: Generate launcher icon
-        working-directory: app
-        run: dart run flutter_launcher_icons
-
-      - name: Run Flutter tests
-        working-directory: app
-        run: flutter test
-
-      - name: Analyze Dart code (errors only are fatal)
-        working-directory: app
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      - name: Build Android APK
-        working-directory: app
-        run: |
-          set -o pipefail
-          flutter build apk --release 2>&1 | tee ../logs/flutter_apk.log
+          ls -la out
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: hetler-craft-android-apk
-          path: app/build/app/outputs/flutter-apk/app-release.apk
+          name: HetlerGreen-APK
+          path: out/HetlerGreen.apk
           if-no-files-found: error
 
-      - name: Upload build logs
+      - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
-          path: |
-            logs/
-            app/godot/android/build/build/reports/
+          path: logs/
           if-no-files-found: ignore
