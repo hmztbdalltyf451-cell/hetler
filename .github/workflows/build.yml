@@ -86,7 +86,7 @@ jobs:
           timeout 180 "$GODOT_BIN" --headless --path app -- --selftest > logs/selftest.log 2>&1
           set -e
           grep -E "SELFTEST|SCRIPT ERROR|Parse Error|ERROR" logs/selftest.log | head -60 || true
-          if ! grep -q "SELFTEST_OK" logs/selftest.log; then
+          if grep -q "SCRIPT ERROR" logs/selftest.log || ! grep -q "SELFTEST_OK" logs/selftest.log; then
             echo "================ SELF-TEST FAILED ================"
             tail -n 80 logs/selftest.log
             exit 1
